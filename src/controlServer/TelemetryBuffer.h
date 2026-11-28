@@ -5,14 +5,16 @@
 #pragma pack(push, 1)
 struct PIDSample {
     uint32_t sequence;
-    int16_t target_speed1;
-    int16_t measured_speed1;
-    int16_t target_speed2;
-    int16_t measured_speed2;
+    int16_t left_error;
+    int16_t left_derivative;
+    int16_t left_integral;
+    int16_t right_error;
+    int16_t right_derivative;
+    int16_t right_integral;
 };
 #pragma pack(pop)
 
-struct PIDBuffer {
+struct RingBuffer {
     static constexpr size_t capacity = 128;
     PIDSample samples[capacity];
     size_t next = 0;   // Slot for the next write
@@ -38,5 +40,5 @@ struct PIDBuffer {
     // TODO: Track overwritten samples so telemetry clients can detect gaps.
 };
 
-static_assert(sizeof(PIDSample) == 12, "Sample size mismatch");
+static_assert(sizeof(PIDSample) == 16, "Sample size mismatch");
 

@@ -1,9 +1,16 @@
 #include "TaskManager.h"
 
+
+MotorController& TaskManager::getController() {
+    return controller_;
+}
+
 void TaskManager::pidTaskTrampoline(void* parameter) {
     static_cast<TaskManager*>(parameter)->pidLoop();
 }
-
+void TaskManager::PIDsend(bool enable) {
+    this->pid_send_en_.store(enable, std::memory_order_relaxed);
+}
 void TaskManager::pidLoop() {
 
     // == freeRTOS task timer variables ==
@@ -12,38 +19,47 @@ void TaskManager::pidLoop() {
     const TickType_t frequency = pdMS_TO_TICKS(20); // 20 ms
 
     // == variables to be used in calculations ==
-    uint64_t previous_time = esp_timer_get_time();
+    int64_t previous_time = esp_timer_get_time();
     float dt;
     PIDSample sample;
-    int count1;
-    int count2;
+    int left_count;
+    int right_count;
+    float left_pid_data[3]; // error, integral, derivative
+    float right_pid_data[3]; // error, integral, derivative
 
     for (;;) {
         // == get and clear the encoder counts, ==
         // == as well as resetting the timer for the next reading == 
-        pcnt_unit_get_count(controller_.motor1.getEncoder(), &count1);
-        pcnt_unit_get_count(controller_.motor2.getEncoder(), &count2);
-        pcnt_unit_clear_count(controller_.motor1.getEncoder());
-        pcnt_unit_clear_count(controller_.motor2.getEncoder());
+        portENTER_CRITICAL(&snapshot_mux_);
         int64_t start_time = esp_timer_get_time();
-        previous_time = start_time;
+        pcnt_unit_get_count(controller_.getLeftMotor().getEncoder(), &left_count);
+        pcnt_unit_get_count(controller_.getRightMotor().getEncoder(), &right_count);
+        portEXIT_CRITICAL(&snapshot_mux_);
+        pcnt_unit_clear_count(controller_.getLeftMotor().getEncoder());
+        pcnt_unit_clear_count(controller_.getRightMotor().getEncoder());
 
         // == perform and apply the PID calculations ==
         dt = static_cast<float>(start_time - previous_time) / 1'000'000.0f; // Convert microseconds to seconds
-        controller_.motor1.update(dt, count1);
-        controller_.motor2.update(dt, count2);
+        previous_time = start_time;
+        controller_.getLeftMotor().update(dt, left_count, left_pid_data);
+        controller_.getRightMotor().update(dt, right_count, right_pid_data);
 
         // == add the data into the buffer sample to be sent over wifi ==
-        sample.sequence = static_cast<uint32_t>(last_wake - start_time); // use tick since start as the sequence
-        sample.target_speed1 = static_cast<int16_t>(controller_.motor1.getTargetSpeed() * 1000); // Convert to mm/s
-        sample.measured_speed1 = static_cast<int16_t>(controller_.motor1.getMeasuredSpeed() * 1000); // Convert to mm/s
-        sample.target_speed1 = static_cast<int16_t>(controller_.motor2.getTargetSpeed() * 1000); // Convert to mm/s
-        sample.measured_speed2 = static_cast<int16_t>(controller_.motor2.getMeasuredSpeed() * 1000); // Convert to mm/s
-        
-        // safely push the sample to the circular buffer
-        portENTER_CRITICAL(&pid_buffer_lock_);
-        pid_buffer_.push(sample);
-        portEXIT_CRITICAL(&pid_buffer_lock_);
+        /// @note Only performed if the PID telemtry is enabled (done throught http request)
+        if (this->pid_send_en_.load(std::memory_order_relaxed)) {
+            // == add the data into the buffer sample to be sent over wifi ==
+            sample.sequence = static_cast<uint32_t>(last_wake - first_tick); // ticks since task start
+            sample.left_error = static_cast<int16_t>(left_pid_data[0] * 1000); // Convert to mm/s
+            sample.left_derivative = static_cast<int16_t>(left_pid_data[2] * 1000); // Convert to mm/s^2
+            sample.left_integral = static_cast<int16_t>(left_pid_data[1] * 1000); // Convert to mm
+            sample.right_error = static_cast<int16_t>(right_pid_data[0] * 1000); // Convert to mm/s
+            sample.right_derivative = static_cast<int16_t>(right_pid_data[2] * 1000); // Convert to mm/s^2
+            sample.right_integral = static_cast<int16_t>(right_pid_data[1] * 1000); // Convert to mm
+            // == safely push the sample to the circular buffer ==
+            portENTER_CRITICAL(&pid_buffer_lock_);
+            pid_buffer_.push(sample);
+            portEXIT_CRITICAL(&pid_buffer_lock_);
+        }
 
         // wait until the next task time
         vTaskDelayUntil(&last_wake, frequency);
@@ -72,8 +88,4 @@ esp_err_t TaskManager::begin() {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
-}
-
-MotorController& TaskManager::getController() {
-    return controller_;
 }

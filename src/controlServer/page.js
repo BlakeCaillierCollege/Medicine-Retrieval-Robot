@@ -21,6 +21,21 @@ async function sendCommand(command) {
   }
 }
 
+async function sendSliderChange(command) {
+  try {
+    const response = await fetch('/command/omega', { method: 'POST', body: command });
+    if (!response.ok) throw new Error('Command request failed');
+    await refreshStatus();
+  } catch (error) {
+    statusText.textContent = 'Command failed; check the robot connection';
+  }
+}
+
+const slider = document.getElementById('angular velocity');
+slider.addEventListener('change', () => {
+  sendSliderChange(slider.value);
+});
+
 document.querySelectorAll('[data-command]').forEach(button => {
   button.addEventListener('click', () => sendCommand(button.dataset.command));
 });

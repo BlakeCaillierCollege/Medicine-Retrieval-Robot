@@ -1,4 +1,5 @@
 #include "MotorController.h"
+#include "motor.h"
 #include "pins.h"
 #include "wifi.h"
 #include "server.h"
@@ -10,14 +11,18 @@ extern "C" void app_main() {
     // hardware initialization
     initPins();
     initNVS();
-    pcnt_unit_handle_t encoder1 = configure_encoder(hardware::ENCODER_A);
-    pcnt_unit_handle_t encoder2 = configure_encoder(hardware::ENCODER_B);
-    static Motor motor1(hardware::AIN1, hardware::AIN2, hardware::chanA, encoder1, "motor1");
-    static Motor motor2(hardware::BIN1, hardware::BIN2, hardware::chanB, encoder2, "motor2");
-    static MotorController controller(motor1, motor2);
+    pcnt_unit_handle_t left_encoder = configure_encoder(hardware::ENCODER_A);
+    pcnt_unit_handle_t right_encoder = configure_encoder(hardware::ENCODER_B);
+    static Motor left_motor(hardware::AIN1, hardware::AIN2, hardware::chanA, left_encoder, "motor1");
+    static Motor right_motor(hardware::BIN1, hardware::BIN2, hardware::chanB, right_encoder, "motor2");
+    static MotorController controller(left_motor, right_motor);
     controller.begin(false); // false means don't force calibration on startup
-    controller.motor1.setGains(0.5f, 0.1f, 0.01f);
-    controller.motor2.setGains(0.5f, 0.1f, 0.01f);
+    controller.getLeftMotor().setGains(1.0f, 1.0f, 0.00f);
+    controller.getRightMotor().setGains(1.0f, 5.0f, 0.00f);
+    float left_ratio = controller.getLeftMotor().getSpeedRatio();
+    float right_ratio = controller.getRightMotor().getSpeedRatio();
+    ESP_LOGI("motor_cal", "Left motor speed ratio: %f rev/s per duty unit", left_ratio);
+    ESP_LOGI("motor_cal", "Right motor speed ratio: %f rev/s per duty unit", right_ratio);
     static TaskManager task_manager(controller);
     if (task_manager.begin() != ESP_OK) {
         // TODO: Report task startup failure through a device status indicator.

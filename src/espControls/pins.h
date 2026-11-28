@@ -4,25 +4,33 @@
 #include "driver/ledc.h"
 #include "esp_err.h"
 
+/**
+ * @brief Set of two pins used for an encoder
+ * @param A The GPIO pin for the encoder's A channel
+ * @param B The GPIO pin for the encoder's B channel
+ */
 struct encoder_pins_t {
     gpio_num_t A;
     gpio_num_t B;
 };
 
+/// @brief hardware constants such as pin numbers, channels, and ratios
 namespace hardware {
-    // standard GPIO pins
+    // == standard GPIO pins ==
     constexpr gpio_num_t AIN1 = GPIO_NUM_27;
     constexpr gpio_num_t AIN2 = GPIO_NUM_14;
     constexpr gpio_num_t STBY = GPIO_NUM_26;
     constexpr gpio_num_t BIN1 = GPIO_NUM_33;
     constexpr gpio_num_t BIN2 = GPIO_NUM_25;
 
-    // Pulse counters
-    constexpr encoder_pins_t ENCODER_A = {GPIO_NUM_19, GPIO_NUM_18};
+    // == Pulse counters ==
+    constexpr encoder_pins_t ENCODER_A = {GPIO_NUM_18, GPIO_NUM_19};
     constexpr encoder_pins_t ENCODER_B = {GPIO_NUM_17, GPIO_NUM_5};
-    constexpr float ENCODER_COUNTS_PER_REVOLUTION = 1204.44f;
+    constexpr float GEAR_RATIO = 100.370047f;
+    constexpr float MOTOR_CPR  = 12.0f;
+    constexpr float OUTPUT_CPR = GEAR_RATIO * MOTOR_CPR; // 1204.44f
 
-    // PWM pins and channels
+    // == PWM pins and channels ==
     constexpr gpio_num_t PWMA = GPIO_NUM_12;
     constexpr gpio_num_t PWMB = GPIO_NUM_32;
     constexpr ledc_channel_t chanA = LEDC_CHANNEL_0;
@@ -37,9 +45,26 @@ namespace pwmconfigs {
     constexpr soc_periph_ledc_clk_src_legacy_t CLK_SRC = LEDC_AUTO_CLK;
 }
 
+/// @brief Initializes the GPIO pins neccesary for motor control
 void GPIOinit();
+/**
+ * @brief initializes a PWM channel and attaches it to a pin
+ * @param channel The LEDC channel to initialize
+ * @param pin The GPIO pin to attach the channel to
+ * @details pass in the pairs (chanA, PWMA) and (chanB, PWMB) to initialize the two motor PWM channels
+ */
 void PWMinit(ledc_channel_t channel, gpio_num_t pin);
+/**
+ * @brief arduino-style wrapper for PWM writing (uses LEDC driver)
+ * @param chanel the channel whose duty is to change
+ * @param duty analog value
+ * @details duty ranges from (-A, A) where A is 1 << pwmconfigs::DUTY_RES
+ */
 void analogWrite(ledc_channel_t channel, uint16_t duty);
+/**
+ * @brief configures the pulse count hardware to read the encoder
+ * @details this uses quadrature configuration
+ */
 pcnt_unit_handle_t configure_encoder(encoder_pins_t pins);
 
 
