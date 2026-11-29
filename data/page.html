@@ -8,11 +8,77 @@
   <script src="/page.js" defer></script>
 </head>
 <body>
-  <h1>Medicine Retrieval Robot</h1>
-  <button type="button" data-command="F">Forward</button>
-  <button type="button" data-command="S">Stop</button>
-  <label for="angular velocity">Angular Velocity:</label>
-  <input type="range" id="angular velocity" name="angular velocity" min="0" max="3" value="0" step="0.1">
-  <p id="status" role="status">Checking status...</p>
+  <div class="app-shell">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Robot control</p>
+        <h1>Medicine Retrieval Robot</h1>
+      </div>
+      <span class="mode-label">Manual control</span>
+    </header>
+
+    <main class="dashboard">
+      <section class="visual-panel" aria-labelledby="visual-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Live view</p>
+            <h2 id="visual-title">Robot orientation</h2>
+          </div>
+          <span class="view-label">Top down · robot centered</span>
+        </div>
+        <div class="visual-stage">
+          <svg id="robot-view" viewBox="-360 -280 720 560" role="img"
+               aria-label="Top-down robot view with velocity and obstacle indicators">
+            <line class="center-mark" x1="-13" y1="0" x2="13" y2="0"></line>
+            <line class="center-mark" x1="0" y1="-13" x2="0" y2="13"></line>
+            <g id="robot-heading">
+              <g id="obstacle-indicator" visibility="hidden"><rect id="obstacle-shape"></rect></g>
+              <g id="velocity-indicator" visibility="hidden">
+                <line id="velocity-shaft"></line><polygon id="velocity-head"></polygon>
+              </g>
+              <g id="robot-shape">
+                <rect id="left-wheel" class="wheel"></rect>
+                <rect id="right-wheel" class="wheel"></rect>
+                <rect id="robot-body" class="robot-body"></rect>
+                <line id="robot-front" class="front-mark"></line>
+              </g>
+            </g>
+            <g class="scale-mark" aria-hidden="true">
+              <line id="scale-bar" x1="-322" y1="237" y2="237"></line>
+              <text x="-322" y="225">0.1 m</text>
+            </g>
+          </svg>
+        </div>
+        <div class="visual-key" aria-label="Indicator key">
+          <span><i class="key-line key-line--green"></i> Velocity</span>
+          <span><i class="key-line key-line--red"></i> At speed limit / obstacle</span>
+        </div>
+      </section>
+
+      <aside class="side-panel">
+        <section class="info-card" aria-labelledby="telemetry-title">
+          <p class="eyebrow">Measurements</p>
+          <h2 id="telemetry-title">Telemetry</h2>
+          <dl class="telemetry-list">
+            <div><dt>Linear velocity <span>v</span></dt><dd><output id="linear-velocity">—</output><small>m/s</small></dd></div>
+            <div><dt>Angular velocity <span>ω</span></dt><dd><output id="angular-velocity">—</output><small>rad/s</small></dd></div>
+            <div><dt>Position x</dt><dd><output id="position-x">—</output><small>m</small></dd></div>
+            <div><dt>Position y</dt><dd><output id="position-y">—</output><small>m</small></dd></div>
+            <div><dt>Heading <span>θ</span></dt><dd><output id="heading">—</output><small>rad</small></dd></div>
+          </dl>
+        </section>
+        <section class="info-card controls-card" aria-labelledby="controls-title">
+          <p class="eyebrow">Input</p>
+          <h2 id="controls-title">Keyboard</h2>
+          <div class="control-row"><span><kbd>W</kbd><span class="or">/</span><kbd>↑</kbd></span><span>Forward</span></div>
+          <div class="control-row"><span><kbd>S</kbd><span class="or">/</span><kbd>↓</kbd></span><span>Reverse</span></div>
+          <div class="control-row"><span><kbd>A</kbd><span class="or">/</span><kbd>←</kbd></span><span>Turn left</span></div>
+          <div class="control-row"><span><kbd>D</kbd><span class="or">/</span><kbd>→</kbd></span><span>Turn right</span></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+
 </body>
 </html>

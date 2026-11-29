@@ -80,39 +80,7 @@ namespace {
     // Command Handlers
 
     // =============================================
-    esp_err_t command_post_handler(httpd_req_t* req) {
-        auto* controller = static_cast<MotorController*>(req->user_ctx);
-        if (controller == nullptr) {
-            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Motor controller unavailable");
-            return ESP_FAIL;
-        }
-        if (req->content_len != 1) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Send one letter");
-            return ESP_OK;
-        }
-
-        char command;
-        if (httpd_req_recv(req, &command, 1) != 1) {
-            return ESP_FAIL;
-        }
-        if (command == 'F') {
-            controller->getLeftMotor().setTargetSpeed(0.25f);
-            controller->getRightMotor().setTargetSpeed(0.25f);
-        } else if (command == 'S') {
-            controller->getLeftMotor().stop();
-            controller->getRightMotor().stop();
-        } else {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Use F or S");
-            return ESP_OK;
-        }
-        last_command = command;
-        return httpd_resp_send(
-            req,
-            "saved",
-            HTTPD_RESP_USE_STRLEN
-        );
-    }
-    esp_err_t slider_command_handler(httpd_req_t* req) {
+    esp_err_t velocity_command_handler(httpd_req_t* req) {
         auto* controller = static_cast<MotorController*>(req->user_ctx);
         if (controller == nullptr) {
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Motor controller unavailable");
@@ -123,21 +91,44 @@ namespace {
             return ESP_OK;
         }
 
-        char body[16];
-        size_t received = 0;
-        while (received < req->content_len) {
-            int count = httpd_req_recv(req, body + received, req->content_len - received);
-            if (count <= 0) return ESP_FAIL;
-            received += static_cast<size_t>(count);
+        char command; 
+        httpd_req_recv(req, &command, req->content_len);
+        switch (command) {
+            case 'f':
+                controller->setLinearVelocity(0.25f);
+                break;
+            case 'F':
+                controller->setLinearVelocity(0.0f);
+                break;
+            case 'b':
+                controller->setLinearVelocity(-0.25f);
+                break;
+            case 'B':
+                controller->setLinearVelocity(0.0f);
+                break;
+            case 'l':
+                controller->setAngularVelocity(1.0f);
+                break;
+            case 'L':
+                controller->setAngularVelocity(0.0f);
+                break;
+            case 'r':
+                controller->setAngularVelocity(-1.0f);
+                break;
+            case 'R':
+                controller->setAngularVelocity(0.0f);
+                break;
+            case 's':
+                controller->setLinearVelocity(0.0f);
+                break;
+            case 'S':
+                controller->setAngularVelocity(0.0f);
+                break;
+            default:
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unknown command");
+                return ESP_OK;
         }
-        body[received] = '\0';
-        char* end = nullptr;
-        float omega = std::strtof(body, &end);
-        if (end == body || *end != '\0' || !std::isfinite(omega) || omega < 0.0f || omega > 3.0f) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Send an angular velocity from 0 to 3");
-            return ESP_OK;
-        }
-        controller->changeAngularVelocity(omega);
+
         return httpd_resp_send(
             req,
             "saved",
@@ -208,18 +199,12 @@ httpd_handle_t start_webserver(TaskManager* task_mgr) {
     PID_status.user_ctx = task_mgr;
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &PID_status));
 
-    httpd_uri_t command = {};
-    command.uri = "/command";
-    command.method = HTTP_POST;
-    command.handler = command_post_handler;
-    command.user_ctx = &task_mgr->getController(); // Pass the MotorController instance to the handler
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &command));
-    httpd_uri_t command_omega = {};
-    command_omega.uri = "/command/omega";
-    command_omega.method = HTTP_POST;
-    command_omega.handler = slider_command_handler;
-    command_omega.user_ctx = &task_mgr->getController(); // Pass the MotorController instance to the handler
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &command_omega));
+    httpd_uri_t command_velocity = {};
+    command_velocity.uri = "/command/velocity";
+    command_velocity.method = HTTP_POST;
+    command_velocity.handler = velocity_command_handler;
+    command_velocity.user_ctx = &task_mgr->getController(); // Pass the MotorController instance to the handler
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &command_velocity));
 
     ESP_LOGI(TAG, "HTTP server listening on port %d", config.server_port);
     return server;

@@ -19,23 +19,22 @@ void MotorController::begin(bool force_calibrate) {
     }
 }
 
-void MotorController::changeAngularVelocity(float desired_angular_velocity) {
-    // calculate the needed speed of each wheel to achieve desired angular velocity
-    // goes off the fact that linear velocity is constant at this time
-    float left_speed = this->linear_velocity_ - desired_angular_velocity * this->track_width_ / 2.0f;
-    float right_speed = this->linear_velocity_ - desired_angular_velocity * this->track_width_ / 2.0f;
+void MotorController::setAngularVelocity(float angular_velocity) {
+
+    this->angular_velocity_ = angular_velocity;
+    updateVelocities();
+}
+void MotorController::setLinearVelocity(float linear_velocity) {
+    this->linear_velocity_ = linear_velocity; 
+    updateVelocities();
+}
+void MotorController::updateVelocities() {
+    float left_speed = this->linear_velocity_ - (this->angular_velocity_ * this->track_width_ / 2.0f);
+    float right_speed = this->linear_velocity_ + (this->angular_velocity_ * this->track_width_ / 2.0f);
     this->left_motor_.setTargetSpeed(left_speed);
     this->right_motor_.setTargetSpeed(right_speed);
 }
-void MotorController::changeLinearVelocity(float desired_velocity) {
-    // calculate the needed speed of each wheel to achieve the desired velocity
-    // goes off the fact that the angular velocity is constant at this time
-    float left_speed = desired_velocity - this->angular_velocity_ * this->track_width_ / 2.0f;
-    float right_speed = desired_velocity - this->angular_velocity_ * this->track_width_ / 2.0f;
-    this->left_motor_.setTargetSpeed(left_speed);
-    this->right_motor_.setTargetSpeed(right_speed);
-}
-void MotorController::update(float dt) {
+void MotorController::updateOdometry(float dt) {
     // variables of change in position and orientation
     float delta_theta; 
     float delta_x;

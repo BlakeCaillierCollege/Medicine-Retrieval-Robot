@@ -43,7 +43,7 @@ void TaskManager::pidLoop() {
         previous_time = start_time;
         controller_.getLeftMotor().update(dt, left_count, left_pid_data);
         controller_.getRightMotor().update(dt, right_count, right_pid_data);
-
+        controller_.updateOdometry(dt);
         // == add the data into the buffer sample to be sent over wifi ==
         /// @note Only performed if the PID telemtry is enabled (done throught http request)
         if (this->pid_send_en_.load(std::memory_order_relaxed)) {
