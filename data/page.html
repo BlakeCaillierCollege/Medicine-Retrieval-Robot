@@ -58,7 +58,10 @@
       <aside class="side-panel">
         <section class="info-card" aria-labelledby="telemetry-title">
           <p class="eyebrow">Measurements</p>
-          <h2 id="telemetry-title">Telemetry</h2>
+          <div class="telemetry-heading">
+            <h2 id="telemetry-title">Telemetry</h2>
+            <span id="telemetry-status" class="telemetry-status" role="status" aria-live="polite">Connecting</span>
+          </div>
           <dl class="telemetry-list">
             <div><dt>Linear velocity <span>v</span></dt><dd><output id="linear-velocity">—</output><small>m/s</small></dd></div>
             <div><dt>Angular velocity <span>ω</span></dt><dd><output id="angular-velocity">—</output><small>rad/s</small></dd></div>

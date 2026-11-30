@@ -1,8 +1,9 @@
 #pragma once
+#include <cstdint>
+
 #include "driver/gpio.h"
-#include "driver/pulse_cnt.h"
 #include "driver/ledc.h"
-#include "esp_err.h"
+#include "driver/pulse_cnt.h"
 
 /**
  * @brief Set of two pins used for an encoder

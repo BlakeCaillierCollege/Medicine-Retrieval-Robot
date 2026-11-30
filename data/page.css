@@ -173,6 +173,33 @@ h2 {
 .info-card {
   padding: 22px;
 }
+.telemetry-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.telemetry-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.telemetry-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.telemetry-status.is-live {
+  color: var(--green);
+}
+.telemetry-status.is-disconnected {
+  color: var(--red);
+}
 .telemetry-list {
   margin: 14px 0 0;
 }

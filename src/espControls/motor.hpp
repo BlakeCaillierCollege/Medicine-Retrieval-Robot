@@ -1,22 +1,12 @@
 #pragma once
-// Standard C++ headers
-#include <algorithm>
-#include <chrono>
-#include <cmath>
+#include <atomic>
 #include <cstdint>
-#include <cstring>
-#include <thread>
 
-// ESP-IDF drivers & storage
-#include "driver/gpio.h"
-#include "driver/pulse_cnt.h"
-#include "nvs.h"
-#include "nvs_flash.h"
-#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 
-// Project headers
-#include "pins.h"
+#include "pins.hpp"
 
+struct RingBuffer;
 
 /**
  * @brief This is a driver for an individual motor
@@ -32,7 +22,7 @@ public:
      * @param nvs_key Key used for storing calibration data in NVS
      */
     Motor(gpio_num_t pinA, gpio_num_t pinB, ledc_channel_t chanPWM,
-          pcnt_unit_handle_t encoder, const char* nvs_key);
+          pcnt_unit_handle_t& encoder, const char* nvs_key);
 
     /**
      * @brief Sets the target speed for the motor in meters per second.
@@ -44,16 +34,26 @@ public:
      * @brief Updates the motor's state based on the elapsed time and encoder counts.
      * @param dt Time elapsed since the last update in seconds.
      * @param count Encoder counts since the last update.
-     * @param pid_data Array to store the PID data (error, integral, derivative).
+     * @param sequence Sample tick shared by both motors in this control cycle.
      */
-    void update(float dt, int count, float* pid_data);
+    void update(float dt, int count, uint32_t sequence);
+    /**
+     * @brief sets the flag for PID telemetry sending to the python script
+     * @param enable true for enable, false for disable
+     * @note used in the PID data server handle
+     */
+    void setPIDSend(bool enable) { pid_send_en_.store(enable, std::memory_order_relaxed); }
+    void setPIDTelemetry(RingBuffer* buffer, portMUX_TYPE* lock, uint8_t motor_id);
 
 
     void stop();
-
+    /// @brief saves the current speed ratio in nvs
     void saveCalibration();
+    /// @brief loads the current speed ratio from nvs
     bool loadCalibration();
+    /// @brief calculates a new speed ratio (rpm / duty)
     void calibrate();
+
     /**
      * @brief Sets the PID gains for the motor's speed control.
      * @param kp Proportional gain
@@ -61,14 +61,21 @@ public:
      * @param kd Derivative gain (optional, default is 0.0f)
      */
     void setGains(float kp, float ki, float kd = 0.0f);
-    float getTargetSpeed() const { return this->target_speed_; }
-    float getMeasuredSpeed() const { return this->measured_speed_; }
-    float getSpeedRatio() const { return this->rev_s_per_duty_; }
-    pcnt_unit_handle_t getEncoder() const { return this->encoder_handle_; }
-
+    void resetPID();
+    /// @brief Getter for the set target speed in m/s
+    float getTargetSpeed() const { return target_speed_; }
+    /// @brief Getter for the current measured speed from encoders
+    float getMeasuredSpeed() const { return measured_speed_; }
+    /// @brief Getter for the speed ratio of rpm / duty
+    float getSpeedRatio() const { return rev_s_per_duty_; }
+    /// @brief Getter for the encoder attached to this motor
+    pcnt_unit_handle_t getEncoder() const { return encoder_handle_; }
+    int getLastCount() const { return last_encoder_count_; }
+    void setLastCount(int count) { last_encoder_count_ = count; }
 private:
     void setDirection(bool forward);
     float speedToDuty(float speed) const;
+    void pushPIDTelemetry(uint32_t sequence, float error, float integral, float derivative);
 
     // Hardware handles
     gpio_num_t pinA_;
@@ -90,7 +97,11 @@ private:
     float last_error_ = 0.0f;
     float last_measured_speed_ = 0.0f;
     float integral_ = 0.0f;
-
+    int last_encoder_count_ = 0;
+    std::atomic<bool> pid_send_en_{false};
+    RingBuffer* pid_buffer_ = nullptr;
+    portMUX_TYPE* pid_buffer_lock_ = nullptr;
+    uint8_t motor_id_ = 0;
     // PID gains (output is in duty cycle units)
     float kp_ = 0.0f;
     float ki_ = 0.0f;

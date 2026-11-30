@@ -6,3 +6,5 @@
 
 # Local Wi-Fi credentials
 /include/secrets.h
+/include/secrets.hpp
+/telemetry/pid_tuning_*.csv

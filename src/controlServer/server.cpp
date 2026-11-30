@@ -1,10 +1,15 @@
-#include "server.h"
-#include "esp_log.h"
-#include "motor.h"
-#include "MotorController.h"
-#include "page_assets.h"
+#include "server.hpp"
+
+#include <array>
 #include <cmath>
-#include <cstdlib>
+#include <cstdio>
+#include <cstdint>
+
+#include "esp_log.h"
+
+#include "MotorController.hpp"
+#include "TaskManager.hpp"
+#include "page_assets.hpp"
 namespace {
     constexpr char TAG[] = "robot_server";
     static char last_command = 'S';
@@ -66,6 +71,48 @@ namespace {
         } while (count == 16);
         return httpd_resp_send_chunk(req, nullptr, 0);
     }
+    esp_err_t web_telemetry_post_handshake(httpd_req_t* req) {
+        auto* task_mgr = static_cast<TaskManager*>(req->user_ctx);
+        if (task_mgr == nullptr) return ESP_FAIL;
+
+        const int fd = httpd_req_to_sockfd(req);
+        task_mgr->setWsClientFd(fd);
+        ESP_LOGI(TAG, "Telemetry WebSocket connected (fd=%d)", fd);
+        return ESP_OK;
+    }
+
+    esp_err_t web_telemetry_handler(httpd_req_t* req) {
+        auto* task_mgr = static_cast<TaskManager*>(req->user_ctx);
+        if (task_mgr == nullptr) return ESP_FAIL;
+
+        // Peek at incoming frame header & length.
+        httpd_ws_frame_t ws_pkt = {};
+        if (httpd_ws_recv_frame(req, &ws_pkt, 0) != ESP_OK) {
+            task_mgr->setWsClientFd(-1);
+            return ESP_FAIL;
+        }
+
+        // 3. Drain payload bytes if present so the socket buffer stays clear
+        std::array<uint8_t, 128> rx_buf{};
+        if (ws_pkt.len > 0) {
+            if (ws_pkt.len >= rx_buf.size()) {
+                return ESP_FAIL;
+            }
+            ws_pkt.payload = rx_buf.data();
+            if (httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len) != ESP_OK) {
+                task_mgr->setWsClientFd(-1);
+                return ESP_FAIL;
+            }
+        }
+
+        // 4. Handle clean browser disconnect
+        if (ws_pkt.type == HTTPD_WS_TYPE_CLOSE) {
+            task_mgr->setWsClientFd(-1);
+        }
+
+        return ESP_OK; // Always return ESP_OK on all paths!
+    }
+
     // =============================================
 
     // Robot status handlers
@@ -86,54 +133,106 @@ namespace {
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Motor controller unavailable");
             return ESP_FAIL;
         }
-        if (req->content_len < 1 || req->content_len >= 16) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Send an angular velocity from 0 to 3");
+        if (req->content_len != 2) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Send linear and turn controls");
             return ESP_OK;
         }
 
-        char command; 
-        httpd_req_recv(req, &command, req->content_len);
-        switch (command) {
+        char command[2];
+        size_t received = 0;
+        while (received < sizeof(command)) {
+            const int n = httpd_req_recv(req, command + received, sizeof(command) - received);
+            if (n <= 0) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete command");
+                return ESP_OK;
+            }
+            received += static_cast<size_t>(n);
+        }
+        float linear_velocity = 0.0f;
+        float angular_velocity = 0.0f;
+        switch (command[0]) {
             case 'f':
-                controller->setLinearVelocity(0.25f);
-                break;
-            case 'F':
-                controller->setLinearVelocity(0.0f);
-                break;
-            case 'b':
-                controller->setLinearVelocity(-0.25f);
-                break;
-            case 'B':
-                controller->setLinearVelocity(0.0f);
-                break;
-            case 'l':
-                controller->setAngularVelocity(1.0f);
-                break;
-            case 'L':
-                controller->setAngularVelocity(0.0f);
-                break;
-            case 'r':
-                controller->setAngularVelocity(-1.0f);
-                break;
-            case 'R':
-                controller->setAngularVelocity(0.0f);
+                linear_velocity = 0.25f;
                 break;
             case 's':
-                controller->setLinearVelocity(0.0f);
                 break;
-            case 'S':
-                controller->setAngularVelocity(0.0f);
+            case 'b':
+                linear_velocity = -0.25f;
                 break;
             default:
-                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unknown command");
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid linear control");
                 return ESP_OK;
         }
+        switch (command[1]) {
+            case 'l':
+                angular_velocity = 1.0f;
+                break;
+            case 's':
+                break;
+            case 'r':
+                angular_velocity = -1.0f;
+                break;
+            default:
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid turn control");
+                return ESP_OK;
+        }
+
+        controller->setVelocity(linear_velocity, angular_velocity);
+        last_command = command[0] != 's' ? command[0] : command[1];
 
         return httpd_resp_send(
             req,
             "saved",
             HTTPD_RESP_USE_STRLEN
         );
+    }
+
+    esp_err_t pid_tune_handler(httpd_req_t* req) {
+        auto* controller = static_cast<MotorController*>(req->user_ctx);
+        if (controller == nullptr) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Motor controller unavailable");
+            return ESP_OK;
+        }
+        char body[96];
+        if (req->content_len <= 0 || req->content_len >= sizeof(body)) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid tuning command length");
+            return ESP_OK;
+        }
+        size_t received = 0;
+        while (received < req->content_len) {
+            const int n = httpd_req_recv(req, body + received, req->content_len - received);
+            if (n <= 0) {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete tuning command");
+                return ESP_OK;
+            }
+            received += static_cast<size_t>(n);
+        }
+        body[received] = '\0';
+        unsigned motor_id = 0;
+        float kp = 0.0f, ki = 0.0f, kd = 0.0f, target = 0.0f;
+        int parsed_length = 0;
+        if (std::sscanf(body, "%u,%f,%f,%f,%f%n", &motor_id, &kp, &ki, &kd,
+                        &target, &parsed_length) != 5 ||
+            parsed_length != static_cast<int>(received) || motor_id > 1 ||
+            !std::isfinite(kp) || !std::isfinite(ki) ||
+            !std::isfinite(kd) || !std::isfinite(target) ||
+            kp < 0.0f || kp > 5.0f || ki < 0.0f || ki > 10.0f ||
+            kd < 0.0f || kd > 0.5f || target < 0.0f || target > 0.25f) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid tuning values");
+            return ESP_OK;
+        }
+        controller->setTuningCommand(static_cast<uint8_t>(motor_id), target, kp, ki, kd);
+        return httpd_resp_send(req, "tuning", HTTPD_RESP_USE_STRLEN);
+    }
+
+    esp_err_t pid_tune_stop_handler(httpd_req_t* req) {
+        auto* controller = static_cast<MotorController*>(req->user_ctx);
+        if (controller == nullptr) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Motor controller unavailable");
+            return ESP_OK;
+        }
+        controller->setVelocity(0.0f, 0.0f);
+        return httpd_resp_send(req, "stopped", HTTPD_RESP_USE_STRLEN);
     }
 }
 
@@ -199,12 +298,36 @@ httpd_handle_t start_webserver(TaskManager* task_mgr) {
     PID_status.user_ctx = task_mgr;
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &PID_status));
 
+    task_mgr->setServerHandle(server);
+    httpd_uri_t web_telemetry = {};
+    web_telemetry.uri          = "/telemetry";
+    web_telemetry.method       = HTTP_GET;
+    web_telemetry.handler      = web_telemetry_handler;
+    web_telemetry.ws_post_handshake_cb = web_telemetry_post_handshake;
+    web_telemetry.user_ctx     = task_mgr;
+    web_telemetry.is_websocket = true;
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &web_telemetry));
+
     httpd_uri_t command_velocity = {};
     command_velocity.uri = "/command/velocity";
     command_velocity.method = HTTP_POST;
     command_velocity.handler = velocity_command_handler;
     command_velocity.user_ctx = &task_mgr->getController(); // Pass the MotorController instance to the handler
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &command_velocity));
+
+    httpd_uri_t pid_tune = {};
+    pid_tune.uri = "/PID/tune";
+    pid_tune.method = HTTP_POST;
+    pid_tune.handler = pid_tune_handler;
+    pid_tune.user_ctx = &task_mgr->getController();
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &pid_tune));
+
+    httpd_uri_t pid_tune_stop = {};
+    pid_tune_stop.uri = "/PID/tune/stop";
+    pid_tune_stop.method = HTTP_POST;
+    pid_tune_stop.handler = pid_tune_stop_handler;
+    pid_tune_stop.user_ctx = &task_mgr->getController();
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &pid_tune_stop));
 
     ESP_LOGI(TAG, "HTTP server listening on port %d", config.server_port);
     return server;

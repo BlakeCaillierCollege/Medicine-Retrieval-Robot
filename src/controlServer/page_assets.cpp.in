@@ -1,4 +1,4 @@
-#include "page_assets.h"
+#include "page_assets.hpp"
 
 const char page_html[] = R"html(@PAGE_HTML@)html";
 const char page_js[] = R"js(@PAGE_JS@)js";

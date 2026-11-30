@@ -1,36 +1,39 @@
-#include "MotorController.h"
-#include "motor.h"
-#include "pins.h"
-#include "wifi.h"
-#include "server.h"
-#include "esp_log.h"
-#include "TaskManager.h"
+#include "nvs_flash.h"
+
+#include "MotorController.hpp"
+#include "TaskManager.hpp"
+#include "motor.hpp"
+#include "pins.hpp"
+#include "server.hpp"
+#include "wifi.hpp"
 void initNVS();
 
 extern "C" void app_main() {
     // hardware initialization
     initPins();
     initNVS();
-    pcnt_unit_handle_t left_encoder = configure_encoder(hardware::ENCODER_A);
-    pcnt_unit_handle_t right_encoder = configure_encoder(hardware::ENCODER_B);
+
+    // create object instances for the encoders, motors, and motor controller
+    static pcnt_unit_handle_t left_encoder = configure_encoder(hardware::ENCODER_A);
+    static pcnt_unit_handle_t right_encoder = configure_encoder(hardware::ENCODER_B);
     static Motor left_motor(hardware::AIN1, hardware::AIN2, hardware::chanA, left_encoder, "motor1");
     static Motor right_motor(hardware::BIN1, hardware::BIN2, hardware::chanB, right_encoder, "motor2");
     static MotorController controller(left_motor, right_motor);
-    controller.begin(false); // false means don't force calibration on startup
-    controller.getLeftMotor().setGains(1.0f, 1.0f, 0.00f);
-    controller.getRightMotor().setGains(1.0f, 5.0f, 0.00f);
-    float left_ratio = controller.getLeftMotor().getSpeedRatio();
-    float right_ratio = controller.getRightMotor().getSpeedRatio();
-    ESP_LOGI("motor_cal", "Left motor speed ratio: %f rev/s per duty unit", left_ratio);
-    ESP_LOGI("motor_cal", "Right motor speed ratio: %f rev/s per duty unit", right_ratio);
+
+    // set the PID gains for each motor 
+    // these values were optimized using the PID tuning python script
+    controller.getLeftMotor().setGains(1.0f, 5.0f, 0.00f);
+    controller.getRightMotor().setGains(2.0f, 2.0f, 0.00f);
+
+    // initialize the task manager and give it access to the motor controller
     static TaskManager task_manager(controller);
     if (task_manager.begin() != ESP_OK) {
         // TODO: Report task startup failure through a device status indicator.
         return;
     }
     // WiFi initialization and web server start
-    static WiFiManager wifiManager(wifi::ssid, wifi::password, wifi::TAG);
-    if (wifiManager.wifi_init()) {
+    static WiFiManager wifi_manager(wifi::ssid, wifi::password, wifi::TAG);
+    if (wifi_manager.wifi_init()) {
         start_webserver(&task_manager);
     }
 }

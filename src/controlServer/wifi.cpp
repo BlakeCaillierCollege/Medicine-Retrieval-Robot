@@ -1,74 +1,48 @@
-#include "wifi.h"
+#include "wifi.hpp"
 
-static const EventBits_t WIFI_CONNECTED_BIT = BIT0;
-static const EventBits_t WIFI_FAIL_BIT = BIT1;
-static EventGroupHandle_t wifi_event_group = nullptr;
+#include <cstring>
 
-void WiFiManager::wifi_event_handler(void* arg, esp_event_base_t event_base,
-                               int32_t event_id, void* event_data) {
-    auto* manager = static_cast<WiFiManager*>(arg);
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
 
-    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (manager->retry_count < wifi::MAXIMUM_RETRY) {
-            manager->retry_count++;
-            esp_wifi_connect();
-            ESP_LOGI(wifi::TAG, "retry to connect to the AP");
-        } else {
-            xEventGroupSetBits(wifi_event_group, WIFI_FAIL_BIT);
-        }
-    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-        const auto* event = static_cast<ip_event_got_ip_t*>(event_data);
-        ESP_LOGI(wifi::TAG, "got ip:" IPSTR, IP2STR(&event->ip_info.ip));
-        manager->retry_count = 0;
-        xEventGroupSetBits(wifi_event_group, WIFI_CONNECTED_BIT);
-    }
-}
-
-bool WiFiManager::wifi_init_sta()
+bool WiFiManager::wifi_init_ap()
 {
-    wifi_event_group = xEventGroupCreate();
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
+    esp_netif_t* ap_netif = esp_netif_create_default_wifi_ap();
+    if (ap_netif == nullptr) {
+        ESP_LOGE(tag, "Failed to create AP network interface");
+        return false;
+    }
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, this, nullptr));
-    ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, this, nullptr));
-
     wifi_config_t wifi_config = {};
-    std::memcpy(wifi_config.sta.ssid, ssid,
-                strnlen(ssid, sizeof(wifi_config.sta.ssid)));
-    std::memcpy(wifi_config.sta.password, password,
-                strnlen(password, sizeof(wifi_config.sta.password)));
-    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    const size_t ssid_len = std::strlen(ssid);
+    const size_t password_len = std::strlen(password);
+    if (ssid_len == 0 || ssid_len > sizeof(wifi_config.ap.ssid) ||
+        password_len < 8 || password_len >= sizeof(wifi_config.ap.password)) {
+        ESP_LOGE(tag, "AP SSID or password length is invalid");
+        return false;
+    }
+    std::memcpy(wifi_config.ap.ssid, ssid, ssid_len);
+    std::memcpy(wifi_config.ap.password, password, password_len);
+    wifi_config.ap.ssid_len = ssid_len;
+    wifi_config.ap.channel = 1;
+    wifi_config.ap.max_connection = 4;
+    wifi_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_LOGI(tag, "wifi_init_sta finished.");
-
-    const EventBits_t bits = xEventGroupWaitBits(
-        wifi_event_group,
-        WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
-        pdFALSE,
-        pdFALSE,
-        portMAX_DELAY);
-
-    if (bits & WIFI_CONNECTED_BIT) {
-        ESP_LOGI(tag, "connected to ap SSID:%s", ssid);
-    } else if (bits & WIFI_FAIL_BIT) {
-        ESP_LOGI(tag, "failed to connect to SSID:%s", ssid);
-    } else {
-        ESP_LOGE(tag, "unexpected event");
-    }
-    return (bits & WIFI_CONNECTED_BIT) != 0;
+    esp_netif_ip_info_t ip_info;
+    ESP_ERROR_CHECK(esp_netif_get_ip_info(ap_netif, &ip_info));
+    ESP_LOGI(tag, "AP %s ready; open http://" IPSTR, ssid, IP2STR(&ip_info.ip));
+    return true;
 }
 
 
@@ -80,6 +54,6 @@ bool WiFiManager::wifi_init()
         esp_log_level_set("wifi", static_cast<esp_log_level_t>(CONFIG_LOG_MAXIMUM_LEVEL));
     }
 
-    ESP_LOGI(wifi::TAG, "ESP_WIFI_MODE_STA");
-    return wifi_init_sta();
+    ESP_LOGI(wifi::TAG, "ESP_WIFI_MODE_AP");
+    return wifi_init_ap();
 }

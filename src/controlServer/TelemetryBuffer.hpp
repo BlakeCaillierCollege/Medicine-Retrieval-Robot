@@ -5,17 +5,15 @@
 #pragma pack(push, 1)
 struct PIDSample {
     uint32_t sequence;
-    int16_t left_error;
-    int16_t left_derivative;
-    int16_t left_integral;
-    int16_t right_error;
-    int16_t right_derivative;
-    int16_t right_integral;
+    uint8_t motor_id; // 0 = left, 1 = right
+    int16_t error;
+    int16_t derivative;
+    int16_t integral;
 };
 #pragma pack(pop)
 
 struct RingBuffer {
-    static constexpr size_t capacity = 128;
+    static constexpr size_t capacity = 256;
     PIDSample samples[capacity];
     size_t next = 0;   // Slot for the next write
     size_t count = 0;  // Number of valid samples
@@ -40,5 +38,5 @@ struct RingBuffer {
     // TODO: Track overwritten samples so telemetry clients can detect gaps.
 };
 
-static_assert(sizeof(PIDSample) == 16, "Sample size mismatch");
+static_assert(sizeof(PIDSample) == 11, "Sample size mismatch");
 

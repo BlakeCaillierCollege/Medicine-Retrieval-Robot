@@ -29,7 +29,8 @@ const elements = {
   angularVelocity: document.getElementById('angular-velocity'),
   x: document.getElementById('position-x'),
   y: document.getElementById('position-y'),
-  heading: document.getElementById('heading')
+  heading: document.getElementById('heading'),
+  telemetryStatus: document.getElementById('telemetry-status')
 };
 
 function setRect(rect, x, y, width, height, radius = 0) {
@@ -150,18 +151,133 @@ function handleKey(event, pressed) {
 document.addEventListener('keydown', event => handleKey(event, true));
 document.addEventListener('keyup', event => handleKey(event, false));
 window.addEventListener('blur', () => {
-  for (const key of pressedKeys) {
+  const releasedKeys = [...pressedKeys];
+  pressedKeys.clear();
+  for (const key of releasedKeys) {
     if (controlHandler) controlHandler({ direction: directions[key], pressed: false, key });
   }
-  pressedKeys.clear();
 });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pressedKeys.clear();
+    if (controlHandler) controlHandler({ direction: 's', pressed: true, key: ' ' });
+  }
+});
+
+let ws = null;
+let lastTelemetryAt = 0;
+
+function setTelemetryStatus(label, state = '') {
+  elements.telemetryStatus.textContent = label;
+  elements.telemetryStatus.className = state ? `telemetry-status is-${state}` : 'telemetry-status';
+}
+
+function initWebSocket() {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const gateway = `${protocol}//${window.location.host}/telemetry`;
+  setTelemetryStatus('Connecting');
+  ws = new WebSocket(gateway);
+
+  ws.onopen = () => {
+    lastTelemetryAt = Date.now();
+    setTelemetryStatus('Waiting for data');
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      const snapshot = {
+        linearVelocity: data.linearVelocity ?? data.lin_vel ?? data.l,
+        angularVelocity: data.angularVelocity ?? data.ang_vel ?? data.a,
+        x: data.x,
+        y: data.y,
+        heading: data.heading ?? data.t,
+        obstacleDistance: data.obstacleDistance
+      };
+      if (![snapshot.linearVelocity, snapshot.angularVelocity, snapshot.x,
+            snapshot.y, snapshot.heading].every(Number.isFinite)) {
+        throw new Error('Incomplete telemetry frame');
+      }
+      renderTelemetry(snapshot);
+      lastTelemetryAt = Date.now();
+      setTelemetryStatus('Live', 'live');
+    } catch (e) {
+      console.error('Invalid telemetry frame:', e, event.data);
+      lastTelemetryAt = Date.now();
+      setTelemetryStatus('Invalid data', 'disconnected');
+    }
+  };
+
+  ws.onclose = () => {
+    lastTelemetryAt = 0;
+    renderTelemetry(null);
+    setTelemetryStatus('Disconnected', 'disconnected');
+    setTimeout(initWebSocket, 1000);
+  };
+
+  ws.onerror = (err) => {
+    console.error('WebSocket error:', err);
+    ws.close();
+  };
+}
+
+window.addEventListener('load', initWebSocket);
+setInterval(() => {
+  if (ws?.readyState === WebSocket.OPEN &&
+      lastTelemetryAt !== 0 && Date.now() - lastTelemetryAt > 2000) {
+    renderTelemetry(null);
+    setTelemetryStatus('No data');
+  }
+}, 1000);
 
 drawRobot();
 renderTelemetry(null);
 window.robotInterface = { renderTelemetry, setControlHandler };
-window.robotInterface.setControlHandler(({ direction, pressed, }) => {
+let latestControl = 'ss';
+let sentControl = 'ss';
+let controlRequestInFlight = false;
+
+function sendControl(state, heartbeat = false) {
+  if (controlRequestInFlight || (!heartbeat && state === sentControl)) return;
+  controlRequestInFlight = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1000);
   fetch('/command/velocity', {
     method: 'POST',
-    body: pressed ? direction : direction.toUpperCase(),
+    body: state,
+    signal: controller.signal
+  }).then(response => {
+    if (!response.ok) throw new Error(`Control request failed: ${response.status}`);
+    sentControl = state;
+  }).catch(error => {
+    console.error(error);
+    setTimeout(() => sendControl(latestControl), 200);
+  }).finally(() => {
+    clearTimeout(timeout);
+    controlRequestInFlight = false;
+    if (latestControl !== state) sendControl(latestControl, true);
   });
+}
+
+function syncControls() {
+  const held = (...keys) => keys.some(key => pressedKeys.has(key));
+  const forward = held('w', 'ArrowUp');
+  const backward = held('s', 'ArrowDown');
+  const left = held('a', 'ArrowLeft');
+  const right = held('d', 'ArrowRight');
+  const stop = held(' ');
+  const linear = !stop && forward !== backward ? (forward ? 'f' : 'b') : 's';
+  const turn = !stop && left !== right ? (left ? 'l' : 'r') : 's';
+  latestControl = linear + turn;
+  sendControl(latestControl);
+}
+
+window.robotInterface.setControlHandler(syncControls);
+setInterval(() => {
+  if (latestControl !== 'ss' || latestControl !== sentControl) {
+    sendControl(latestControl, true);
+  }
+}, 200);
+window.addEventListener('pagehide', () => {
+  navigator.sendBeacon('/command/velocity', 'ss');
 });

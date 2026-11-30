@@ -1,4 +1,6 @@
-#include "pins.h"
+#include "pins.hpp"
+
+#include "esp_err.h"
 
 
 void GPIOinit() {
