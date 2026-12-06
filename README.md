@@ -13,17 +13,22 @@ prints the AP's actual address at startup. The telemetry plotting script in
 
 This AP gives direct access to the robot but does not provide Internet access.
 
-## PID tuning
+## IMU plots
 
-With the robot connected to the computer over its AP and the wheels clear of the
-ground, run `python telemetry/PID.py --tune --motor left` to test the left motor.
-Use `--motor right` for the right motor, or `--motor both` for both in sequence.
-The tuner tries bounded gain sets at 0.2 m/s, repeats each trial twice, and
-prints the best tested gains. It stops between trials and stops automatically if
-the command connection is lost for 600 ms. `--target`, `--duration`, and
-`--repeats` adjust the trial. The reported gains stay active until reboot;
-update the `setGains` calls in `src/espControls/main.cpp` to keep them.
-Each run saves a `pid_tuning_*.csv` file beside `PID.py` with the target,
-measured speed, and error for every trial. If no gains settle, check the
-reported peak speed and tail error. A smaller trial target can be tried with
-`--target 0.1`; use `--duration 5` if the response needs longer to settle.
+After uploading the firmware, connect your computer to the robot AP and run
+`python telemetry/gyroscope.py` or `python telemetry/accelerometer.py`.
+The plots show raw X, Y, and Z axes live in degrees per second or g.
+The IMU and PID plotting scripts read binary samples from `/telemetry/get` over
+HTTP. The control page receives pose updates over WebSocket. Only one HTTP
+telemetry stream can be selected at a time.
+Both scripts show connection errors in the graph and terminal. Use `--base-url`
+if the robot uses a different address, `--window` to change the visible time
+span.
+Install `requests` and `matplotlib` in the Python environment used to run the
+scripts.
+
+## PID plot
+
+Run `python telemetry/PID.py` while connected to the robot AP to graph the
+left and right motor PID error and integral values. Use `--base-url` if the
+robot uses a different address.

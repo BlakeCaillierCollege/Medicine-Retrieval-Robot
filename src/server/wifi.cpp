@@ -1,13 +1,7 @@
 #include "wifi.hpp"
 
-#include <cstring>
 
-#include "esp_event.h"
-#include "esp_log.h"
-#include "esp_netif.h"
-#include "esp_wifi.h"
-
-bool WiFiManager::wifi_init_ap()
+bool WiFiManager::startAccessPoint()
 {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -46,7 +40,7 @@ bool WiFiManager::wifi_init_ap()
 }
 
 
-bool WiFiManager::wifi_init()
+bool WiFiManager::start()
 {
     if (CONFIG_LOG_MAXIMUM_LEVEL > CONFIG_LOG_DEFAULT_LEVEL) {
         /* If you only want to open more logs in the wifi module, you need to make the max level greater than the default level,
@@ -55,5 +49,5 @@ bool WiFiManager::wifi_init()
     }
 
     ESP_LOGI(wifi::TAG, "ESP_WIFI_MODE_AP");
-    return wifi_init_ap();
+    return startAccessPoint();
 }

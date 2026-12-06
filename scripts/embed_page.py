@@ -5,10 +5,10 @@ from pathlib import Path
 Import("env")
 
 project_root = Path(env.subst("$PROJECT_DIR"))
-template = (project_root / "src/controlServer/page_assets.cpp.in").read_text(encoding="utf-8")
+template = (project_root / "src/server/page_assets.cpp.in").read_text(encoding="utf-8")
 page_files = {
     "PAGE_HTML": project_root / "data/page.html",
-    "PAGE_JS": project_root / "src/controlServer/page.js",
+    "PAGE_JS": project_root / "src/server/page.js",
     "PAGE_CSS": project_root / "data/page.css",
 }
 

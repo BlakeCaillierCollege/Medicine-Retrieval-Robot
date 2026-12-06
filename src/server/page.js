@@ -41,7 +41,7 @@ function setRect(rect, x, y, width, height, radius = 0) {
   rect.setAttribute('rx', radius);
 }
 
-function drawRobot() {
+function drawRobotDiagram() {
   const scale = VIEW_CONFIG.unitsPerMeter;
   const bodyWidth = VIEW_CONFIG.bodyWidthM * scale;
   const bodyLength = VIEW_CONFIG.bodyLengthM * scale;
@@ -61,11 +61,11 @@ function drawRobot() {
   elements.scaleBar.setAttribute('x2', -322 + 0.1 * scale);
 }
 
-function showNumber(element, value) {
+function displayTelemetryNumber(element, value) {
   element.textContent = Number.isFinite(value) ? value.toFixed(2) : '—';
 }
 
-function drawVelocity(velocity) {
+function drawVelocityArrow(velocity) {
   const { arrow, arrowShaft, arrowHead } = elements;
   if (!Number.isFinite(velocity) || velocity === 0) {
     arrow.setAttribute('visibility', 'hidden');
@@ -90,7 +90,7 @@ function drawVelocity(velocity) {
   arrow.removeAttribute('visibility');
 }
 
-function drawObstacle(distance) {
+function drawObstacleIndicator(distance) {
   if (!Number.isFinite(distance) || distance < 0) {
     elements.obstacle.setAttribute('visibility', 'hidden');
     return;
@@ -109,15 +109,15 @@ function drawObstacle(distance) {
 // obstacleDistance (m). Use null for obstacleDistance when nothing is detected.
 function renderTelemetry(snapshot) {
   const data = snapshot || {};
-  showNumber(elements.linearVelocity, data.linearVelocity);
-  showNumber(elements.angularVelocity, data.angularVelocity);
-  showNumber(elements.x, data.x);
-  showNumber(elements.y, data.y);
-  showNumber(elements.heading, data.heading);
+  displayTelemetryNumber(elements.linearVelocity, data.linearVelocity);
+  displayTelemetryNumber(elements.angularVelocity, data.angularVelocity);
+  displayTelemetryNumber(elements.x, data.x);
+  displayTelemetryNumber(elements.y, data.y);
+  displayTelemetryNumber(elements.heading, data.heading);
   const heading = Number.isFinite(data.heading) ? data.heading : 0;
   elements.headingGroup.setAttribute('transform', `rotate(${-heading * 180 / Math.PI})`);
-  drawVelocity(data.linearVelocity);
-  drawObstacle(data.obstacleDistance);
+  drawVelocityArrow(data.linearVelocity);
+  drawObstacleIndicator(data.obstacleDistance);
 }
 
 const directions = {
@@ -148,22 +148,6 @@ function handleKey(event, pressed) {
   if (controlHandler) controlHandler({ direction, pressed, key });
 }
 
-document.addEventListener('keydown', event => handleKey(event, true));
-document.addEventListener('keyup', event => handleKey(event, false));
-window.addEventListener('blur', () => {
-  const releasedKeys = [...pressedKeys];
-  pressedKeys.clear();
-  for (const key of releasedKeys) {
-    if (controlHandler) controlHandler({ direction: directions[key], pressed: false, key });
-  }
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    pressedKeys.clear();
-    if (controlHandler) controlHandler({ direction: 's', pressed: true, key: ' ' });
-  }
-});
-
 let ws = null;
 let lastTelemetryAt = 0;
 
@@ -172,7 +156,7 @@ function setTelemetryStatus(label, state = '') {
   elements.telemetryStatus.className = state ? `telemetry-status is-${state}` : 'telemetry-status';
 }
 
-function initWebSocket() {
+function connectTelemetryWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const gateway = `${protocol}//${window.location.host}/telemetry`;
   setTelemetryStatus('Connecting');
@@ -212,7 +196,7 @@ function initWebSocket() {
     lastTelemetryAt = 0;
     renderTelemetry(null);
     setTelemetryStatus('Disconnected', 'disconnected');
-    setTimeout(initWebSocket, 1000);
+    setTimeout(connectTelemetryWebSocket, 1000);
   };
 
   ws.onerror = (err) => {
@@ -221,23 +205,11 @@ function initWebSocket() {
   };
 }
 
-window.addEventListener('load', initWebSocket);
-setInterval(() => {
-  if (ws?.readyState === WebSocket.OPEN &&
-      lastTelemetryAt !== 0 && Date.now() - lastTelemetryAt > 2000) {
-    renderTelemetry(null);
-    setTelemetryStatus('No data');
-  }
-}, 1000);
-
-drawRobot();
-renderTelemetry(null);
-window.robotInterface = { renderTelemetry, setControlHandler };
 let latestControl = 'ss';
 let sentControl = 'ss';
 let controlRequestInFlight = false;
 
-function sendControl(state, heartbeat = false) {
+function postVelocityCommand(state, heartbeat = false) {
   if (controlRequestInFlight || (!heartbeat && state === sentControl)) return;
   controlRequestInFlight = true;
   const controller = new AbortController();
@@ -251,15 +223,15 @@ function sendControl(state, heartbeat = false) {
     sentControl = state;
   }).catch(error => {
     console.error(error);
-    setTimeout(() => sendControl(latestControl), 200);
+    setTimeout(() => postVelocityCommand(latestControl), 200);
   }).finally(() => {
     clearTimeout(timeout);
     controlRequestInFlight = false;
-    if (latestControl !== state) sendControl(latestControl, true);
+    if (latestControl !== state) postVelocityCommand(latestControl, true);
   });
 }
 
-function syncControls() {
+function sendHeldKeyCommand() {
   const held = (...keys) => keys.some(key => pressedKeys.has(key));
   const forward = held('w', 'ArrowUp');
   const backward = held('s', 'ArrowDown');
@@ -269,13 +241,43 @@ function syncControls() {
   const linear = !stop && forward !== backward ? (forward ? 'f' : 'b') : 's';
   const turn = !stop && left !== right ? (left ? 'l' : 'r') : 's';
   latestControl = linear + turn;
-  sendControl(latestControl);
+  postVelocityCommand(latestControl);
 }
 
-window.robotInterface.setControlHandler(syncControls);
+// Initialize the page after all rendering, telemetry, and control functions.
+drawRobotDiagram();
+renderTelemetry(null);
+window.robotInterface = { renderTelemetry, setControlHandler };
+setControlHandler(sendHeldKeyCommand);
+
+document.addEventListener('keydown', event => handleKey(event, true));
+document.addEventListener('keyup', event => handleKey(event, false));
+window.addEventListener('blur', () => {
+  const releasedKeys = [...pressedKeys];
+  pressedKeys.clear();
+  for (const key of releasedKeys) {
+    if (controlHandler) controlHandler({ direction: directions[key], pressed: false, key });
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pressedKeys.clear();
+    if (controlHandler) controlHandler({ direction: 's', pressed: true, key: ' ' });
+  }
+});
+
+window.addEventListener('load', connectTelemetryWebSocket);
+setInterval(() => {
+  if (ws?.readyState === WebSocket.OPEN &&
+      lastTelemetryAt !== 0 && Date.now() - lastTelemetryAt > 2000) {
+    renderTelemetry(null);
+    setTelemetryStatus('No data');
+  }
+}, 1000);
+
 setInterval(() => {
   if (latestControl !== 'ss' || latestControl !== sentControl) {
-    sendControl(latestControl, true);
+    postVelocityCommand(latestControl, true);
   }
 }, 200);
 window.addEventListener('pagehide', () => {

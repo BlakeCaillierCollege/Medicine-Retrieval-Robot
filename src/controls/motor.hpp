@@ -1,12 +1,26 @@
 #pragma once
 #include <atomic>
-#include <cstdint>
-
 #include "freertos/FreeRTOS.h"
-
+#include "freertos/semphr.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include "esp_log.h"
 #include "pins.hpp"
 
-struct RingBuffer;
+#define PI 3.1415
+
+struct pid_error_t {
+    float error = 0.0f;
+    float integral = 0.0f;
+    float derivative = 0.0f;
+    float relative_error = 0.0f;
+};
 
 /**
  * @brief This is a driver for an individual motor
@@ -34,26 +48,14 @@ public:
      * @brief Updates the motor's state based on the elapsed time and encoder counts.
      * @param dt Time elapsed since the last update in seconds.
      * @param count Encoder counts since the last update.
-     * @param sequence Sample tick shared by both motors in this control cycle.
      */
-    void update(float dt, int count, uint32_t sequence);
-    /**
-     * @brief sets the flag for PID telemetry sending to the python script
-     * @param enable true for enable, false for disable
-     * @note used in the PID data server handle
-     */
-    void setPIDSend(bool enable) { pid_send_en_.store(enable, std::memory_order_relaxed); }
-    void setPIDTelemetry(RingBuffer* buffer, portMUX_TYPE* lock, uint8_t motor_id);
-
+    pid_error_t updateSpeed(float dt, int count);
+    int calculateEncoderDelta();
+    void syncEncoderCount();
 
     void stop();
-    /// @brief saves the current speed ratio in nvs
-    void saveCalibration();
-    /// @brief loads the current speed ratio from nvs
-    bool loadCalibration();
-    /// @brief calculates a new speed ratio (rpm / duty)
-    void calibrate();
 
+    // Speed control
     /**
      * @brief Sets the PID gains for the motor's speed control.
      * @param kp Proportional gain
@@ -62,20 +64,25 @@ public:
      */
     void setGains(float kp, float ki, float kd = 0.0f);
     void resetPID();
+
+    // Calibration stored in NVS
+    /// @brief saves the current speed ratio in nvs
+    void saveSpeedCalibration();
+    /// @brief loads the current speed ratio from nvs
+    bool loadSpeedCalibration();
+    /// @brief calculates a new speed ratio (rpm / duty)
+    void calibrateSpeedRatio();
+  
+    // Current motor state
     /// @brief Getter for the set target speed in m/s
     float getTargetSpeed() const { return target_speed_; }
     /// @brief Getter for the current measured speed from encoders
     float getMeasuredSpeed() const { return measured_speed_; }
     /// @brief Getter for the speed ratio of rpm / duty
     float getSpeedRatio() const { return rev_s_per_duty_; }
-    /// @brief Getter for the encoder attached to this motor
-    pcnt_unit_handle_t getEncoder() const { return encoder_handle_; }
-    int getLastCount() const { return last_encoder_count_; }
-    void setLastCount(int count) { last_encoder_count_ = count; }
 private:
     void setDirection(bool forward);
-    float speedToDuty(float speed) const;
-    void pushPIDTelemetry(uint32_t sequence, float error, float integral, float derivative);
+    float speedToPwmDuty(float speed) const;
 
     // Hardware handles
     gpio_num_t pinA_;
@@ -83,6 +90,7 @@ private:
     ledc_channel_t chanPWM_;
     pcnt_unit_handle_t encoder_handle_;
     const char* nvs_key_;
+
     // Physical constants
     float wheel_circumference_;
     float rev_s_per_duty_ = 0.0f; // (rev/s) per duty unit
@@ -93,15 +101,12 @@ private:
     float target_speed_ = 0.0f;
     float measured_speed_ = 0.0f;
 
-    // Encoder & PID state
+    // Encoder and PID state
     float last_error_ = 0.0f;
     float last_measured_speed_ = 0.0f;
     float integral_ = 0.0f;
     int last_encoder_count_ = 0;
-    std::atomic<bool> pid_send_en_{false};
-    RingBuffer* pid_buffer_ = nullptr;
-    portMUX_TYPE* pid_buffer_lock_ = nullptr;
-    uint8_t motor_id_ = 0;
+
     // PID gains (output is in duty cycle units)
     float kp_ = 0.0f;
     float ki_ = 0.0f;
